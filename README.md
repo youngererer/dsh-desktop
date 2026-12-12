@@ -10,11 +10,12 @@
 
 ## 这是什么
 
-一个只有几十 KB 的小程序，负责三件事：
+一个只有几十 KB 的小程序，负责四件事：
 
 1. 在你电脑上启动 DeepSeek Harness 的本地服务（`dsh web`，只听 127.0.0.1）
 2. 用一个原生窗口把它显示出来，看起来像一个真正的桌面 App
 3. 关窗口时不杀后台服务，下次打开秒开
+4. 用 Chromium 的 SUID 沙箱渲染页面（不是 `--no-sandbox` 裸奔）
 
 安装包里自带 Electron、Node.js 和引擎本体，**装完不用再装任何东西**。
 
@@ -60,7 +61,7 @@ VERSION=0.2.2~rc5-1 MAINTAINER="你 <you@example.com>" ./packaging/build-deb.sh
 
 ## 已知问题
 
-- **以 `--no-sandbox` 运行 Electron。** 包里的 `chrome-sandbox` 无法设置为 setuid-root，因此外壳脚本用 `--no-sandbox` 启动同一份 Electron 二进制，否则直接报错退出。这意味着渲染进程没有沙箱隔离；如果你在意这一点，建议从源码自行构建并把 `chrome-sandbox` 正确设置为 root:root 4755 后去掉该参数。
+- **沙箱默认开启，兜底才关。** 安装时 `postinst` 会把 `/opt/deepseek-harness/electron/chrome-sandbox` 设为 `root:root 4755`，Electron 走 Chromium 的 SUID 沙箱。只有沙箱没配置好时（用 `dpkg -x` 手工解包、`/opt` 挂在 `nosuid` 上、或从旧版本升级上来）启动器才会退回 `--no-sandbox`，并在 stderr 打印原因和修复命令。想强制要求沙箱可用，加 `DSH_DESKTOP_REQUIRE_SANDBOX=1`；想主动关掉，加 `DSH_DESKTOP_NO_SANDBOX=1`。
 - **首次启动慢。** 要拉起本地服务，大约 10–30 秒，之后秒开。
 - **只支持 Ubuntu/Debian。** 其他发行版理论上可用 `dpkg -x` 解包后手动跑 `/opt/deepseek-harness/app/launch.sh`。
 
