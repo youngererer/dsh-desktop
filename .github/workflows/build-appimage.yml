@@ -152,10 +152,17 @@ jobs:
           import os, struct, sys
           root, target = sys.argv[1], sys.argv[2]
           want = {'amd64': 62, 'arm64': 183}[target]
-          bad, n = [], 0
+          bad, n, skipped = [], 0, 0
           for dp, _, fn in os.walk(root):
               for f in fn:
                   p = os.path.join(dp, f)
+                  rel = os.path.relpath(p, root)
+                  # npm packages ship inert per-platform prebuilds
+                  # (e.g. node-pty/prebuilds/linux-arm64/*); they are never
+                  # loaded on the wrong arch, so they do not count.
+                  if '/prebuilds/' in rel or '/prebuilds' == os.path.basename(dp):
+                      skipped += 1
+                      continue
                   try:
                       with open(p, 'rb') as fh:
                           h = fh.read(20)
@@ -165,11 +172,14 @@ jobs:
                       continue
                   n += 1
                   if struct.unpack('<H', h[18:20])[0] != want:
-                      bad.append(os.path.relpath(p, root))
+                      bad.append(rel)
           if bad:
-              print('WRONG ARCH:', *bad[:10], sep='\n  ')
+              print('WRONG ARCH:')
+              for b in bad[:10]:
+                  print('  ' + b)
               sys.exit(1)
-          print(f'{n} ELF files, all {target}')
+          print(f'{n} ELF files checked, all {target} '
+                f'(skipped {skipped} inert prebuild files)')
           PY
 
       - name: Build AppImage
