@@ -21,8 +21,9 @@ echo "== shell syntax"
 sh -n packaging/electron-launcher && ok "packaging/electron-launcher parses" \
   || bad "packaging/electron-launcher has a syntax error"
 if command -v bash >/dev/null 2>&1; then
-  bash -n packaging/build-deb.sh && ok "packaging/build-deb.sh parses" \
-    || bad "packaging/build-deb.sh has a syntax error"
+  for f in packaging/build-deb.sh packaging/build-appimage.sh; do
+    bash -n "$f" && ok "$f parses" || bad "$f has a syntax error"
+  done
 fi
 if command -v shellcheck >/dev/null 2>&1; then
   shellcheck -s sh packaging/electron-launcher && ok "shellcheck clean" \

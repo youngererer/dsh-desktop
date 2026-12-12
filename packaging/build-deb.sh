@@ -17,7 +17,7 @@ SRC=$ROOT/src
 CACHE=${CACHE:-$ROOT/cache}
 
 PKG=deepseek-harness-desktop
-VERSION=${VERSION:-0.2.2~rc5-1}
+VERSION=${VERSION:-0.2.2~rc5-2}
 MAINTAINER=${MAINTAINER:-"Local Packager <you@example.com>"}
 
 # ---- target architecture -------------------------------------------------

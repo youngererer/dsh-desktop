@@ -35,6 +35,17 @@ sudo apt install -f
 
 Then launch **DeepSeek Harness** from the application menu, or run `dsh-desktop`.
 
+There is also a self-contained AppImage, for Fedora / Arch / openSUSE and other
+non-Debian systems:
+
+```bash
+chmod +x DeepSeek-Harness-*.AppImage
+./DeepSeek-Harness-*.AppImage
+```
+
+> An AppImage cannot carry a setuid helper, so it runs **without the sandbox**;
+> install the `.deb` when you want Chromium's SUID sandbox.
+
 Uninstall: `sudo dpkg -r deepseek-harness-desktop` (user data in `~/.dsh` is kept).
 
 ## Build it yourself
@@ -54,16 +65,23 @@ git clone https://github.com/youngererer/dsh-desktop.git
 cd dsh-desktop
 ./packaging/build-deb.sh              # detects the current arch
 ARCH=arm64 ./packaging/build-deb.sh   # force a target
-VERSION=0.2.2~rc5-1 MAINTAINER="You <you@example.com>" ./packaging/build-deb.sh
+VERSION=0.2.2~rc5-2 MAINTAINER="You <you@example.com>" ./packaging/build-deb.sh
 ```
 
-Output lands in `dist/`.
+Output lands in `dist/`. For a single-file AppImage (same staging, different
+wrapper):
+
+```bash
+./packaging/build-appimage.sh
+ARCH=arm64 ./packaging/build-appimage.sh
+```
 
 ## Known issues
 
+- **The AppImage has no sandbox.** A mounted AppImage is read-only and normally `nosuid`, so it cannot carry a setuid helper; the launcher falls back to `--no-sandbox` and says so. Use the `.deb` when the sandbox matters.
 - **The sandbox is on by default; `--no-sandbox` is only a fallback.** `postinst` sets `/opt/deepseek-harness/electron/chrome-sandbox` to `root:root 4755`, so Electron uses Chromium's SUID sandbox. Only when the helper is not configured — a hand-unpacked `dpkg -x` tree, `/opt` on a `nosuid` mount, or an upgrade from an older package — does the launcher fall back to `--no-sandbox`, and it prints why plus the one-line fix. `DSH_DESKTOP_REQUIRE_SANDBOX=1` refuses to start unsandboxed; `DSH_DESKTOP_NO_SANDBOX=1` forces it off.
 - **Slow first launch.** Spinning up the local service takes 10–30 s; later launches are instant.
-- **Ubuntu/Debian only.** On other distros you can `dpkg -x` the package and run `/opt/deepseek-harness/app/launch.sh` manually.
+- **The `.deb` targets Ubuntu/Debian.** Other distros should use the AppImage; on a Debian-family system you can also `dpkg -x` the package and run `/opt/deepseek-harness/app/launch.sh` by hand.
 
 ## License
 

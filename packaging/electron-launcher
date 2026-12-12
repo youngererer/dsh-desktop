@@ -34,8 +34,10 @@ sandbox_ready() {
 }
 
 fix_hint() {
-  echo "dsh-desktop: fix it with: sudo chown root:root $helper && sudo chmod 4755 $helper" >&2
-  echo "dsh-desktop: or reinstall: sudo apt install --reinstall deepseek-harness-desktop" >&2
+  echo "dsh-desktop: for the .deb, fix it with:" >&2
+  echo "dsh-desktop:   sudo chown root:root $helper && sudo chmod 4755 $helper" >&2
+  echo "dsh-desktop:   or: sudo apt install --reinstall deepseek-harness-desktop" >&2
+  echo "dsh-desktop: an AppImage cannot carry a setuid helper; the .deb can." >&2
 }
 
 if [ "${DSH_DESKTOP_NO_SANDBOX:-0}" = "1" ]; then

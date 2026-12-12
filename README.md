@@ -35,6 +35,15 @@ sudo apt install -f
 
 装完在应用菜单里找 **DeepSeek Harness**，或者终端里执行 `dsh-desktop`。
 
+也可以用免安装的 AppImage（Fedora / Arch / openSUSE 等非 Debian 系走这条）：
+
+```bash
+chmod +x DeepSeek-Harness-*.AppImage
+./DeepSeek-Harness-*.AppImage
+```
+
+> AppImage 拿不到 setuid helper，所以**不带沙箱**；需要沙箱请装 `.deb`。
+
 卸载：`sudo dpkg -r deepseek-harness-desktop`（用户数据在 `~/.dsh`，不会自动删）。
 
 ## 自己编译
@@ -54,16 +63,22 @@ git clone https://github.com/<你的用户名>/dsh-desktop.git
 cd dsh-desktop
 ./packaging/build-deb.sh              # 自动识别当前架构
 ARCH=arm64 ./packaging/build-deb.sh   # 强制指定
-VERSION=0.2.2~rc5-1 MAINTAINER="你 <you@example.com>" ./packaging/build-deb.sh
+VERSION=0.2.2~rc5-2 MAINTAINER="你 <you@example.com>" ./packaging/build-deb.sh
 ```
 
-产物在 `dist/`。
+产物在 `dist/`。要 AppImage（复用同一套 staging，再包成单文件）：
+
+```bash
+./packaging/build-appimage.sh
+ARCH=arm64 ./packaging/build-appimage.sh
+```
 
 ## 已知问题
 
+- **AppImage 没有沙箱。** AppImage 挂载点只读且通常 `nosuid`，装不进 setuid helper，启动器会退回 `--no-sandbox` 并提示原因。需要沙箱请用 `.deb`。
 - **沙箱默认开启，兜底才关。** 安装时 `postinst` 会把 `/opt/deepseek-harness/electron/chrome-sandbox` 设为 `root:root 4755`，Electron 走 Chromium 的 SUID 沙箱。只有沙箱没配置好时（用 `dpkg -x` 手工解包、`/opt` 挂在 `nosuid` 上、或从旧版本升级上来）启动器才会退回 `--no-sandbox`，并在 stderr 打印原因和修复命令。想强制要求沙箱可用，加 `DSH_DESKTOP_REQUIRE_SANDBOX=1`；想主动关掉，加 `DSH_DESKTOP_NO_SANDBOX=1`。
 - **首次启动慢。** 要拉起本地服务，大约 10–30 秒，之后秒开。
-- **只支持 Ubuntu/Debian。** 其他发行版理论上可用 `dpkg -x` 解包后手动跑 `/opt/deepseek-harness/app/launch.sh`。
+- **`.deb` 只覆盖 Ubuntu / Debian。** 其他发行版用 AppImage；Debian 系也可以用 `dpkg -x` 解包后手动跑 `/opt/deepseek-harness/app/launch.sh`。
 
 ## 许可
 
