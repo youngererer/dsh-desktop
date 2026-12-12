@@ -185,8 +185,13 @@ jobs:
       - name: Build AppImage
         run: |
           set -euo pipefail
+          # appimagetool ships x86_64 / aarch64 builds, not amd64 / arm64
+          case "$ARCH" in
+            amd64) TOOL_ARCH=x86_64 ;;
+            arm64) TOOL_ARCH=aarch64 ;;
+          esac
           curl -fsSL -o "$RUNNER_TEMP/appimagetool" \
-            "https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-${{ matrix.arch }}.AppImage"
+            "https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-${TOOL_ARCH}.AppImage"
           chmod +x "$RUNNER_TEMP/appimagetool"
           OUT="DeepSeek-Harness-${VERSION}-${ARCH}.AppImage"
           "$RUNNER_TEMP/appimagetool" --no-appstream "$RUNNER_TEMP/AppDir" "$OUT"
@@ -215,9 +220,13 @@ jobs:
       - uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ format('v{0}', inputs.version) }}
-          name: ${{ format('v{0} — AppImage', inputs.version) }}
-          files: out/*
+          name: ${{ format('v{0} — DeepSeek Harness Desktop for Linux', inputs.version) }}
+          # Append to the existing release if the tag is already published,
+          # so the .deb assets already attached there are kept.
           fail_on_unmatched_files: true
+          files: out/*
+          # append instead of replacing the existing release notes
+          append_body: true
           body: |
             ### AppImage (portable, no install)
 
