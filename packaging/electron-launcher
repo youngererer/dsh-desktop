@@ -1,0 +1,60 @@
+#!/bin/sh
+# Launcher for the bundled Electron runtime.
+#
+# electron.bin is the real Electron binary; this script sits in front of it so
+# that a missing or unusable sandbox helper degrades gracefully instead of
+# aborting the app.
+#
+# Chromium's SUID sandbox helper (chrome-sandbox) only works when it is owned
+# by root and carries mode 4755. DEBIAN/postinst sets that on install and on
+# upgrade. When it did not happen -- the tree was unpacked by hand instead of
+# installed, /opt is on a nosuid mount, or the tree came out of an older
+# package -- Electron refuses to start with an error the user cannot act on.
+# In that case run unsandboxed and say why.
+#
+# Knobs:
+#   DSH_DESKTOP_REQUIRE_SANDBOX=1  refuse to start unless the sandbox works
+#   DSH_DESKTOP_NO_SANDBOX=1       always start unsandboxed
+set -u
+
+here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+bin=$here/electron.bin
+helper=$here/chrome-sandbox
+
+if [ ! -x "$bin" ]; then
+  echo "dsh-desktop: Electron binary not found: $bin" >&2
+  exit 1
+fi
+
+sandbox_ready() {
+  [ -f "$helper" ] || return 1
+  [ -u "$helper" ] || return 1
+  [ "$(stat -c %u -- "$helper" 2>/dev/null)" = "0" ] || return 1
+  return 0
+}
+
+fix_hint() {
+  echo "dsh-desktop: for the .deb, fix it with:" >&2
+  echo "dsh-desktop:   sudo chown root:root $helper && sudo chmod 4755 $helper" >&2
+  echo "dsh-desktop:   or: sudo apt install --reinstall deepseek-harness-desktop" >&2
+  echo "dsh-desktop: an AppImage cannot carry a setuid helper; the .deb can." >&2
+}
+
+if [ "${DSH_DESKTOP_NO_SANDBOX:-0}" = "1" ]; then
+  echo "dsh-desktop: DSH_DESKTOP_NO_SANDBOX=1, starting with --no-sandbox" >&2
+  exec "$bin" --no-sandbox "$@"
+fi
+
+if sandbox_ready; then
+  exec "$bin" "$@"
+fi
+
+if [ "${DSH_DESKTOP_REQUIRE_SANDBOX:-0}" = "1" ]; then
+  echo "dsh-desktop: Chromium sandbox is not configured, refusing to start" >&2
+  fix_hint
+  exit 1
+fi
+
+echo "dsh-desktop: Chromium sandbox unavailable, starting with --no-sandbox" >&2
+fix_hint
+exec "$bin" --no-sandbox "$@"

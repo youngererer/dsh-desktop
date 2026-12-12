@@ -17,7 +17,7 @@ SRC=$ROOT/src
 CACHE=${CACHE:-$ROOT/cache}
 
 PKG=deepseek-harness-desktop
-VERSION=${VERSION:-0.2.2~rc5-1}
+VERSION=${VERSION:-0.2.2~rc5-2}
 MAINTAINER=${MAINTAINER:-"Local Packager <you@example.com>"}
 
 # ---- target architecture -------------------------------------------------
@@ -95,15 +95,17 @@ chmod 644 "$PKGROOT/opt/deepseek-harness/app/"{main.js,splash.html,package.json,
 log "Bundling Electron runtime"
 mkdir -p "$PKGROOT/opt/deepseek-harness/electron"
 cp -a "$ELECTRON_SRC/." "$PKGROOT/opt/deepseek-harness/electron/"
-# The bundled chrome-sandbox cannot be setuid-root in this install layout,
-# so run the same Electron binary unsandboxed instead of aborting.
+# Chromium's SUID helper (chrome-sandbox) only works when it is root-owned and
+# mode 4755, which DEBIAN/postinst sets right after unpacking. The real binary
+# is renamed to electron.bin and packaging/electron-launcher sits in front of
+# it, so a helper that is not configured degrades to --no-sandbox with a notice
+# instead of aborting the app.
 mv "$PKGROOT/opt/deepseek-harness/electron/electron" \
    "$PKGROOT/opt/deepseek-harness/electron/electron.bin"
-cat > "$PKGROOT/opt/deepseek-harness/electron/electron" <<'EOF'
-#!/bin/sh
-exec "$(dirname "$0")/electron.bin" --no-sandbox "$@"
-EOF
+cp "$ROOT/packaging/electron-launcher" \
+   "$PKGROOT/opt/deepseek-harness/electron/electron"
 chmod 755 "$PKGROOT/opt/deepseek-harness/electron/electron" \
+          "$PKGROOT/opt/deepseek-harness/electron/electron.bin" \
           "$PKGROOT/opt/deepseek-harness/electron/chrome-sandbox"
 
 log "Bundling Node.js runtime"
@@ -163,6 +165,12 @@ The app keeps a local DSH server running in the background; closing the
 window only closes the view. To stop the server, open the app and use
 Alt -> 应用 -> 停止服务并退出.
 
+Sandbox: this build runs Chromium's SUID sandbox. DEBIAN/postinst sets
+chrome-sandbox to root:root 4755 on install and upgrade; when that bit is
+missing (hand-unpacked tree, nosuid mount) the app falls back to
+--no-sandbox and prints a notice. DSH_DESKTOP_REQUIRE_SANDBOX=1 makes it
+refuse to start unsandboxed instead.
+
 Files:
   /opt/deepseek-harness/app       desktop shell
   /opt/deepseek-harness/dsh       DeepSeek Harness engine
@@ -181,6 +189,7 @@ Priority: optional
 Architecture: $ARCH
 Installed-Size: $INSTALLED_SIZE
 Maintainer: $MAINTAINER
+Homepage: https://github.com/youngererer/dsh-desktop
 Depends: libc6 (>= 2.28), libgtk-3-0 | libgtk-3-0t64, libnss3, libnspr4, libasound2 | libasound2t64, libgbm1, libxkbcommon0, libx11-6, libxcb1, libxcomposite1, libxdamage1, libxext6, libxfixes3, libxrandr2, libcups2 | libcups2t64, libatk1.0-0 | libatk1.0-0t64, libatk-bridge2.0-0 | libatk-bridge2.0-0t64, libatspi2.0-0 | libatspi2.0-0t64, libpango-1.0-0, libcairo2, libglib2.0-0 | libglib2.0-0t64, libdbus-1-3, libexpat1, libudev1, libstdc++6, zlib1g, xdg-utils
 Description: DeepSeek Harness AI agent desktop app (self-contained, $ARCH)
  This package bundles the Electron desktop shell, a private Node.js runtime
@@ -194,12 +203,24 @@ EOF
 cat > "$PKGROOT/DEBIAN/postinst" <<'EOF'
 #!/bin/sh
 set -e
-if [ "$1" = "configure" ]; then
-  command -v update-desktop-database >/dev/null 2>&1 && \
-    update-desktop-database -q /usr/share/applications || true
-  command -v gtk-update-icon-cache >/dev/null 2>&1 && \
-    gtk-update-icon-cache -q -t /usr/share/icons/hicolor || true
-fi
+
+SANDBOX_HELPER=/opt/deepseek-harness/electron/chrome-sandbox
+
+case "$1" in
+  configure)
+    # Chromium's SUID sandbox helper must be root-owned and mode 4755. Ship it
+    # as plain 0755 in the archive (setuid bits do not survive every unpack
+    # path) and assert the right bits here, on install, upgrade and reinstall.
+    if [ -f "$SANDBOX_HELPER" ]; then
+      chown root:root "$SANDBOX_HELPER" || true
+      chmod 4755 "$SANDBOX_HELPER" || true
+    fi
+    command -v update-desktop-database >/dev/null 2>&1 && \
+      update-desktop-database -q /usr/share/applications || true
+    command -v gtk-update-icon-cache >/dev/null 2>&1 && \
+      gtk-update-icon-cache -q -t /usr/share/icons/hicolor || true
+    ;;
+esac
 exit 0
 EOF
 printf '#!/bin/sh\nset -e\nexit 0\n' > "$PKGROOT/DEBIAN/prerm"

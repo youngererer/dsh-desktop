@@ -8,7 +8,7 @@
 | `DSH_SRC`      | `/usr/local/lib/node_modules/@deepseek-ai/dsh` | the engine, from `npm i -g @deepseek-ai/dsh`  |
 | `ELECTRON_SRC` | `$HOME/.dsh/electron`                          | an unpacked Electron release                  |
 
-## Versions used for 0.2.2~rc5-1
+## Versions used for 0.2.2~rc5-2
 
 | component | version |
 |-----------|---------|
@@ -62,7 +62,7 @@ the end of `build-deb.sh` will tell you if anything is left over.
 /opt/deepseek-harness/app        desktop shell (this repo)
 /opt/deepseek-harness/dsh        DeepSeek Harness engine + node_modules
 /opt/deepseek-harness/node       private Node.js runtime
-/opt/deepseek-harness/electron   private Electron runtime (launched --no-sandbox)
+/opt/deepseek-harness/electron   private Electron runtime (via packaging/electron-launcher)
 /usr/bin/dsh-desktop             symlink to app/launch.sh
 /usr/share/applications/dsh-desktop.desktop
 /usr/share/doc/deepseek-harness-desktop/{LICENSE.*,NOTICE,README,changelog.gz}
@@ -71,15 +71,50 @@ the end of `build-deb.sh` will tell you if anything is left over.
 Runtime state lives outside the package:
 `~/.dsh` (profile/credentials) and `~/.local/state/dsh-desktop` (server.json, logs).
 
-## Sandbox note
+## Sandbox
 
-The bundled `chrome-sandbox` is not setuid and lives on a path dpkg does not
-make root-owned, so Electron aborts on startup. The script renames the binary to
-`electron.bin` and installs a wrapper that passes `--no-sandbox`. To keep the
-sandbox instead, make it root-owned and setuid **after** install:
+Chromium's SUID helper (`chrome-sandbox`) only works when it is root-owned and
+mode `4755`. The package ships it as plain `0755` — setuid bits do not survive
+every unpack path — and `DEBIAN/postinst` asserts the right bits on install,
+upgrade and reinstall. So the shipped `.deb` runs with the sandbox **on**.
+
+The real Electron binary is renamed to `electron.bin` and
+`packaging/electron-launcher` sits in front of it. The launcher keeps the
+sandbox whenever the helper is configured, and only degrades to `--no-sandbox`
+(with a message on stderr) when it is not: a tree unpacked with `dpkg -x`, a
+`nosuid` mount, or a tree copied out of an older package.
+
+Assert the bits by hand if you ever need to:
 
 ```bash
 sudo chown root:root /opt/deepseek-harness/electron/chrome-sandbox
 sudo chmod 4755   /opt/deepseek-harness/electron/chrome-sandbox
 ```
-…and remove the `--no-sandbox` from the wrapper in `build-deb.sh`.
+
+Launcher knobs: `DSH_DESKTOP_REQUIRE_SANDBOX=1` (refuse to start unsandboxed),
+`DSH_DESKTOP_NO_SANDBOX=1` (always unsandboxed).
+
+## AppImage
+
+`./packaging/build-appimage.sh` reuses the staging step above — it calls
+`build-deb.sh` with `SKIP_BUILD=1`, then wraps the identical
+`/opt/deepseek-harness` tree in an AppDir:
+
+```
+AppDir/
+  AppRun                      -> opt/deepseek-harness/app/launch.sh
+  dsh-desktop.desktop          Icon=dsh-desktop, Exec=AppRun
+  dsh-desktop.png  .DirIcon    256x256, taken from the staged icon set
+  opt/deepseek-harness/{app,dsh,node,electron}
+```
+
+`appimagetool` is downloaded into `cache/` on first use — it is a build tool
+only and is not checksum-pinned; drop your own `appimagetool-<arch>.AppImage`
+there to use it instead. It runs with `APPIMAGE_EXTRACT_AND_RUN=1`, so FUSE is
+not needed to pack. Output:
+`dist/DeepSeek-Harness-<version-with-dashes>-<arch>.AppImage`.
+
+Because the AppDir is read-only and normally mounted `nosuid`, an AppImage
+cannot carry a root-owned setuid `chrome-sandbox`: for AppImage builds the
+launcher falls back to `--no-sandbox`. Both artifacts come from the same staged
+tree, so anything you verify in one holds for the other.
