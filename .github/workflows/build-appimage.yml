@@ -1,0 +1,228 @@
+name: build-appimage
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Release version tag (e.g. 0.2.2-rc5.1)'
+        required: true
+        default: '0.2.2-rc5.1'
+      engine:
+        description: 'DeepSeek Harness npm version'
+        required: true
+        default: '0.2.2-rc.5'
+      electron:
+        description: 'Electron version'
+        required: true
+        default: '43.3.0'
+      node:
+        description: 'Node.js version'
+        required: true
+        default: '24.19.0'
+
+permissions:
+  contents: write
+
+# appimagetool is itself an AppImage; extract instead of mounting (no FUSE on runners)
+env:
+  APPIMAGE_EXTRACT_AND_RUN: '1'
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            arch: amd64
+            electron_arch: x64
+            node_arch: linux-x64
+          - runner: ubuntu-24.04-arm
+            arch: arm64
+            electron_arch: arm64
+            node_arch: linux-arm64
+    runs-on: ${{ matrix.runner }}
+    env:
+      VERSION: ${{ inputs.version }}
+      ENGINE: ${{ inputs.engine }}
+      ELECTRON: ${{ inputs.electron }}
+      NODE_VERSION: ${{ inputs.node }}
+      ARCH: ${{ matrix.arch }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: System dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libfuse2 file curl unzip
+
+      - name: Engine
+        run: npm i -g "@deepseek-ai/dsh@${ENGINE}"
+
+      - name: Electron runtime
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/electron.zip" \
+            "https://github.com/electron/electron/releases/download/v${ELECTRON}/electron-v${ELECTRON}-linux-${{ matrix.electron_arch }}.zip"
+          mkdir -p "$RUNNER_TEMP/electron"
+          unzip -q "$RUNNER_TEMP/electron.zip" -d "$RUNNER_TEMP/electron"
+          test -x "$RUNNER_TEMP/electron/electron"
+          test -f "$RUNNER_TEMP/electron/resources/default_app.asar" || true
+
+      - name: Node.js runtime
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/node.tar.xz" \
+            "https://nodejs.org/dist/v${NODE_VERSION}/node-v${NODE_VERSION}-${{ matrix.node_arch }}.tar.xz"
+          mkdir -p "$RUNNER_TEMP/node"
+          tar -xf "$RUNNER_TEMP/node.tar.xz" -C "$RUNNER_TEMP/node" --strip-components=1
+          test -x "$RUNNER_TEMP/node/bin/node"
+          "$RUNNER_TEMP/node/bin/node" --version
+
+      - name: Assemble AppDir
+        run: |
+          set -euo pipefail
+          APP="$RUNNER_TEMP/AppDir"
+          rm -rf "$APP"
+          mkdir -p "$APP"/{app,dsh,node,electron,usr/bin,usr/share/applications,usr/share/icons/hicolor/512x512/apps}
+
+          # desktop shell (this repo)
+          cp -a src/main.js src/splash.html src/icon.png src/package.json src/launch.sh "$APP/app/"
+          chmod 755 "$APP/app/launch.sh"
+
+          # engine
+          DSH_SRC="$(npm root -g)/@deepseek-ai/dsh"
+          cp -a "$DSH_SRC/." "$APP/dsh/"
+
+          # runtimes
+          cp -a "$RUNNER_TEMP/node/." "$APP/node/"
+          cp -a "$RUNNER_TEMP/electron/." "$APP/electron/"
+
+          # Electron's chrome-sandbox cannot be setuid inside an AppImage either,
+          # so wrap it exactly like the .deb does.
+          mv "$APP/electron/electron" "$APP/electron/electron.bin"
+          cat > "$APP/electron/electron" <<'WRAP'
+          #!/bin/sh
+          exec "$(dirname "$0")/electron.bin" --no-sandbox "$@"
+          WRAP
+          chmod 755 "$APP/electron/electron"
+
+          # metadata
+          cp src/icon.png "$APP/dsh-desktop.png"
+          cp src/icon.png "$APP/.DirIcon"
+          cp src/icon.png "$APP/usr/share/icons/hicolor/512x512/apps/dsh-desktop.png"
+
+          cat > "$APP/dsh-desktop.desktop" <<'DESK'
+          [Desktop Entry]
+          Type=Application
+          Name=DeepSeek Harness
+          GenericName=AI Agent
+          Comment=DeepSeek Harness AI agent desktop app
+          Exec=dsh-desktop %U
+          Icon=dsh-desktop
+          Terminal=false
+          Categories=Development;
+          StartupNotify=true
+          StartupWMClass=dsh-desktop
+          DESK
+          cp "$APP/dsh-desktop.desktop" "$APP/usr/share/applications/"
+
+          cat > "$APP/AppRun" <<'RUN'
+          #!/bin/sh
+          # Resolve our own directory, following symlinks.
+          SELF=$(readlink -f "$0")
+          HERE=$(dirname "$SELF")
+          export DSH_DESKTOP_ROOT="$HERE"
+          exec "$HERE/app/launch.sh" "$@"
+          RUN
+          chmod 755 "$APP/AppRun"
+          ln -sf ../app/launch.sh "$APP/usr/bin/dsh-desktop"
+
+          cp LICENSE NOTICE "$APP/" 2>/dev/null || true
+          echo "AppDir: $(du -sh "$APP" | cut -f1)"
+
+      - name: Sanity-check binaries match target arch
+        run: |
+          set -euo pipefail
+          APP="$RUNNER_TEMP/AppDir"
+          python3 - "$APP" "$ARCH" <<'PY'
+          import os, struct, sys
+          root, target = sys.argv[1], sys.argv[2]
+          want = {'amd64': 62, 'arm64': 183}[target]
+          bad, n = [], 0
+          for dp, _, fn in os.walk(root):
+              for f in fn:
+                  p = os.path.join(dp, f)
+                  try:
+                      with open(p, 'rb') as fh:
+                          h = fh.read(20)
+                  except OSError:
+                      continue
+                  if h[:4] != b'\x7fELF' or len(h) < 20:
+                      continue
+                  n += 1
+                  if struct.unpack('<H', h[18:20])[0] != want:
+                      bad.append(os.path.relpath(p, root))
+          if bad:
+              print('WRONG ARCH:', *bad[:10], sep='\n  ')
+              sys.exit(1)
+          print(f'{n} ELF files, all {target}')
+          PY
+
+      - name: Build AppImage
+        run: |
+          set -euo pipefail
+          curl -fsSL -o "$RUNNER_TEMP/appimagetool" \
+            "https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-${{ matrix.arch }}.AppImage"
+          chmod +x "$RUNNER_TEMP/appimagetool"
+          OUT="DeepSeek-Harness-${VERSION}-${ARCH}.AppImage"
+          "$RUNNER_TEMP/appimagetool" --no-appstream "$RUNNER_TEMP/AppDir" "$OUT"
+          chmod +x "$OUT"
+          mkdir -p dist && mv "$OUT" dist/
+          ls -lh dist/
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: appimage-${{ matrix.arch }}
+          path: dist/*.AppImage
+          if-no-files-found: error
+
+  release:
+    needs: build
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: out
+          merge-multiple: true
+
+      - name: Checksums
+        run: cd out && sha256sum *.AppImage > SHA256SUMS.AppImage.txt && cat SHA256SUMS.AppImage.txt
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ format('v{0}', inputs.version) }}
+          name: ${{ format('v{0} — AppImage', inputs.version) }}
+          files: out/*
+          fail_on_unmatched_files: true
+          body: |
+            ### AppImage (portable, no install)
+
+            | CPU | File |
+            |---|---|
+            | Intel / AMD | `DeepSeek-Harness-${{ inputs.version }}-amd64.AppImage` |
+            | ARM64 | `DeepSeek-Harness-${{ inputs.version }}-arm64.AppImage` |
+
+            ```bash
+            chmod +x DeepSeek-Harness-*.AppImage
+            ./DeepSeek-Harness-*.AppImage
+            ```
+
+            Runs on any glibc Linux (Ubuntu 22.04+/Debian 12+/Fedora 39+, and newer).
+            If FUSE is unavailable (`dlopen(): error loading libfuse.so.2`), run it with
+            `--appimage-extract-and-run` or install `libfuse2`.
+
+            **非官方项目 / unofficial build** — engine © DeepSeek, MIT. See NOTICE.
